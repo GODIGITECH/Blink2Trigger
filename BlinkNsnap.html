@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Blink-to-Trigger Camera</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-models/face-landmarks-detection"></script>
+    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+    <style>
+        body { display: flex; justify-content: center; align-items: center; height: 100vh; background-color: #f9fafb; }
+        #videoContainer { position: relative; }
+        #countdown { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 4rem; color: red; display: none; }
+        #gallery { margin-top: 20px; display: flex; flex-wrap: wrap; }
+        .thumbnail { width: 100px; height: 100px; margin: 5px; }
+    </style>
+</head>
+<body>
+    <div id="videoContainer" class="flex flex-col items-center">
+        <video id="video" class="rounded shadow-lg" autoplay playsinline></video>
+        <div id="countdown"></div>
+        <button id="startButton" class="mt-5 bg-blue-500 text-white px-4 py-2 rounded">Start Camera</button>
+        <div id="statusBar" class="mt-2 text-lg"></div>
+        <div id="gallery"></div>
+    </div>
+
+    <script>
+        const video = document.getElementById('video');
+        const startButton = document.getElementById('startButton');
+        const statusBar = document.getElementById('statusBar');
+        const countdownDisplay = document.getElementById('countdown');
+        const gallery = document.getElementById('gallery');
+
+        let model, isDetecting = false;
+        let blinkThreshold = 0.2;
+        let blinkHoldTime = 300; // in milliseconds
+        let blinkDetected = false;
+
+        async function loadModel() {
+            model = await faceLandmarksDetection.load(faceLandmarksDetection.SupportedPackages.mediapipeFacemesh);
+            statusBar.textContent = "Model Loaded. Please start the camera.";
+        }
+
+        async function setupCamera() {
+            const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+            video.srcObject = stream;
+            video.play();
+            detectBlinks();
+        }
+
+        async function detectBlinks() {
+            const ctx = document.createElement('canvas').getContext('2d');
+            const detect = async () => {
+                if (video.readyState === 4 && model) {
+                    const predictions = await model.estimateFaces({ input: video });
+                    if (predictions.length > 0) {
+                        const leftEye = predictions[0].scaledMesh.slice(33, 133);
+                        const rightEye = predictions[0].scaledMesh.slice(362, 463);
+                        const ear = calculateEAR(leftEye, rightEye);
+                        checkForBlink(ear);
+                    }
+                }
+                requestAnimationFrame(detect);
+            };
+            detect();
+        }
+
+        function calculateEAR(leftEye, rightEye) {
+            const leftVertical = Math.hypot(leftEye[1][1] - leftEye[5][1], leftEye[1][0] - leftEye[5][0]);
+            const rightVertical = Math.hypot(rightEye[1][1] - rightEye[5][1], rightEye[1][0] - rightEye[5][0]);
+            const horizontal = Math.hypot(leftEye[0][1] - leftEye[3][1], leftEye[0][0] - leftEye[3][0]);
+            return (leftVertical + rightVertical) / (2.0 * horizontal);
+        }
+
+        function checkForBlink(ear) {
+            if (ear < blinkThreshold) {
+                if (!blinkDetected) {
+                    blinkDetected = true;
+                    setTimeout(capturePhoto, blinkHoldTime);
+                }
+            } else {
+                blinkDetected = false;
+            }
+        }
+
+        async function capturePhoto() {
+            const ctx = document.createElement('canvas').getContext('2d');
+            ctx.drawImage(video, 0, 0, video.videoWidth, video.videoHeight);
+            const imgData = ctx.canvas.toDataURL('image/png');
+            displayPhoto(imgData);
+            showCountdown();
+        }
+
+        function displayPhoto(imgData) {
+            const img = document.createElement('img');
+            img.src = imgData;
+            img.classList.add('thumbnail');
+            gallery.appendChild(img);
+        }
+
+        function showCountdown() {
+            countdownDisplay.style.display = 'block';
+            let count = 3;
+            countdownDisplay.textContent = count;
+            const countdownInterval = setInterval(() => {
+                count--;
+                countdownDisplay.textContent = count;
+                if (count <= 0) {
+                    clearInterval(countdownInterval);
+                    countdownDisplay.style.display = 'none';
+                }
+            }, 1000);
+        }
+
+        startButton.addEventListener('click', async () => {
+            await loadModel();
+            await setupCamera();
+            startButton.disabled = true;
+            statusBar.textContent = "Detecting...";
+        });
+    </script>
+</body>
+</html>
